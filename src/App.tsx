@@ -2,21 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 type Point = { x: number; y: number }
-type DetectedLine = { x1: number; y1: number; x2: number; y2: number; length: number; orientation: 'horizontal' | 'vertical' | 'diagonal'; fieldClass: 'longitudinal' | 'lateral' | 'goal-line' | 'unclassified'; axisDifference: number; whiteSupport: number; turfSupport: number; confidence: number; accepted: boolean }
-type OpenCvRuntime = {
-  Mat: new () => { rows: number; cols: number; data32S: Int32Array; delete: () => void }
-  matFromImageData: (imageData: ImageData) => { delete: () => void }
-  cvtColor: (src: unknown, dst: unknown, code: number) => void
-  threshold: (src: unknown, dst: unknown, threshold: number, maxValue: number, type: number) => void
-  Canny: (src: unknown, dst: unknown, threshold1: number, threshold2: number) => void
-  HoughLinesP: (src: unknown, lines: unknown, rho: number, theta: number, threshold: number, minLineLength: number, maxLineGap: number) => void
-  Scalar: new (v0: number, v1?: number, v2?: number, v3?: number) => unknown
-  COLOR_RGBA2GRAY: number
-  THRESH_BINARY: number
-}
-declare global {
-  interface Window { cv?: OpenCvRuntime }
-}
+type MarkKind = 'defender' | 'attacker' | 'ball'
+type ManualMark = { id: number; kind: MarkKind; point: Point }
 type Axis = { id: 'vertical' | 'sideline' | 'goalLine'; label: string; color: string; end: Point; oppositeEnd?: Point }
 type DragTarget = { kind: 'origin' } | { kind: 'axis'; axisId: Axis['id']; endpoint: 'end' | 'oppositeEnd' }
 
@@ -53,6 +40,48 @@ function formatAngle(value: number) {
   return `${value.toFixed(1)}°`
 }
 
+// Retorna os dois pontos em que uma reta infinita cruza os limites da imagem.
+function getLineAcrossImage(point: Point, direction: Point) {
+  const candidates: Point[] = []
+  const epsilon = 1e-6
+
+  if (Math.abs(direction.x) > epsilon) {
+    for (const x of [0, VIEWBOX_SIZE]) {
+      const t = (x - point.x) / direction.x
+      const y = point.y + t * direction.y
+      if (y >= 0 && y <= VIEWBOX_SIZE) candidates.push({ x, y })
+    }
+  }
+
+  if (Math.abs(direction.y) > epsilon) {
+    for (const y of [0, VIEWBOX_SIZE]) {
+      const t = (y - point.y) / direction.y
+      const x = point.x + t * direction.x
+      if (x >= 0 && x <= VIEWBOX_SIZE) candidates.push({ x, y })
+    }
+  }
+
+  const unique = candidates.filter((candidate, index) =>
+    candidates.findIndex(other =>
+      Math.hypot(other.x - candidate.x, other.y - candidate.y) < 0.01
+    ) === index
+  )
+
+  if (unique.length < 2) return null
+  let bestPair: [Point, Point] = [unique[0], unique[1]]
+  let bestDistance = 0
+  for (let i = 0; i < unique.length; i += 1) {
+    for (let j = i + 1; j < unique.length; j += 1) {
+      const distance = Math.hypot(unique[i].x - unique[j].x, unique[i].y - unique[j].y)
+      if (distance > bestDistance) {
+        bestDistance = distance
+        bestPair = [unique[i], unique[j]]
+      }
+    }
+  }
+  return { start: bestPair[0], end: bestPair[1] }
+}
+
 
 function App() {
   const [file, setFile] = useState<File | null>(null)
@@ -63,10 +92,11 @@ function App() {
   const [origin, setOrigin] = useState<Point>(initialOrigin)
   const [axes, setAxes] = useState<Axis[]>(initialAxes)
   const [activeDrag, setActiveDrag] = useState<DragTarget | null>(null)
-  const [openCvReady, setOpenCvReady] = useState(false)
-  const [isDetecting, setIsDetecting] = useState(false)
-  const [detectedLines, setDetectedLines] = useState<DetectedLine[]>([])
-  const [detectionMessage, setDetectionMessage] = useState('Aguardando imagem para análise.')
+  const [markingMode, setMarkingMode] = useState(false)
+  const [activeMarkKind, setActiveMarkKind] = useState<MarkKind>('defender')
+  const [manualMarks, setManualMarks] = useState<ManualMark[]>([])
+  const [analysisReady, setAnalysisReady] = useState(false)
+  const [analysisMessage, setAnalysisMessage] = useState('Marque os jogadores e a bola para iniciar a análise.')
   const imageRef = useRef<HTMLImageElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -80,24 +110,6 @@ function App() {
   const sidelineMetrics = sidelineAxis?.oppositeEnd
     ? getVectorMetrics(sidelineAxis.oppositeEnd, sidelineAxis.end)
     : null
-
-  useEffect(() => {
-    // O OpenCV pode carregar depois do React e o evento do script pode ocorrer
-    // antes deste efeito. Verificamos o runtime até Mat estar disponível.
-    const checkOpenCv = () => {
-      const ready = typeof window.cv !== 'undefined' && typeof window.cv.Mat === 'function'
-      setOpenCvReady(ready)
-      return ready
-    }
-
-    if (checkOpenCv()) return
-
-    const intervalId = window.setInterval(() => {
-      if (checkOpenCv()) window.clearInterval(intervalId)
-    }, 250)
-
-    return () => window.clearInterval(intervalId)
-  }, [])
 
   useEffect(() => {
     if (!file) return
@@ -135,6 +147,8 @@ function App() {
     setMediaType(selected.type.startsWith('image/') ? 'image' : 'video')
     setImageReady(false)
     setCalibrationMode(false)
+    setMarkingMode(false)
+    setManualMarks([]); setAnalysisReady(false)
     setOrigin(initialOrigin); setAxes(initialAxes)
   }
 
@@ -144,6 +158,8 @@ function App() {
     setMediaType(null)
     setImageReady(false)
     setCalibrationMode(false)
+    setMarkingMode(false)
+    setManualMarks([]); setAnalysisReady(false)
     setOrigin(initialOrigin); setAxes(initialAxes)
     if (inputRef.current) inputRef.current.value = ''
   }
@@ -181,395 +197,99 @@ function App() {
     ))
   }
 
-  function detectFieldLines() {
-    const cv = window.cv
-    const image = imageRef.current
-    if (!cv) {
-      setDetectionMessage('OpenCV.js não está disponível. Atualize a página e aguarde o status OPENCV PRONTO.')
+  function addManualMark(event: React.MouseEvent<SVGSVGElement>) {
+    if (!markingMode || !svgRef.current || (event.target as Element).tagName.toLowerCase() === 'circle') return
+    const rect = svgRef.current.getBoundingClientRect()
+    const point = {
+      x: Math.max(0, Math.min(VIEWBOX_SIZE, ((event.clientX - rect.left) / rect.width) * VIEWBOX_SIZE)),
+      y: Math.max(0, Math.min(VIEWBOX_SIZE, ((event.clientY - rect.top) / rect.height) * VIEWBOX_SIZE)),
+    }
+    setManualMarks(current => [...current, { id: Date.now() + current.length, kind: activeMarkKind, point }])
+    setAnalysisReady(false)
+    setAnalysisMessage('Marcação adicionada. Continue identificando os jogadores e a bola.')
+  }
+
+  function undoLastMark() {
+    setManualMarks(current => current.slice(0, -1))
+    setAnalysisReady(false)
+  }
+
+  // A linha de impedimento é paralela à direção lateral (eixo azul).
+  // A profundidade é medida pela normal a esse eixo, orientada para a linha de fundo.
+  const lateralStart = sidelineAxis?.oppositeEnd
+  const lateralEnd = sidelineAxis?.end
+  const lateralVector = lateralStart && lateralEnd
+    ? { x: lateralEnd.x - lateralStart.x, y: lateralEnd.y - lateralStart.y }
+    : { x: 0, y: 0 }
+  const lateralLength = Math.hypot(lateralVector.x, lateralVector.y)
+  const goalVector = goalLineAxis
+    ? { x: goalLineAxis.end.x - origin.x, y: goalLineAxis.end.y - origin.y }
+    : { x: -1, y: 0 }
+
+  let depthNormal = lateralLength > 0
+    ? { x: -lateralVector.y / lateralLength, y: lateralVector.x / lateralLength }
+    : { x: 1, y: 0 }
+
+  // Garante que o sentido positivo represente avanço em direção à linha de fundo.
+  if (depthNormal.x * goalVector.x + depthNormal.y * goalVector.y < 0) {
+    depthNormal = { x: -depthNormal.x, y: -depthNormal.y }
+  }
+
+  const getDepth = (point: Point) => point.x * depthNormal.x + point.y * depthNormal.y
+  const defenderMarks = manualMarks
+    .filter(mark => mark.kind === 'defender')
+    .map(mark => ({ ...mark, depth: getDepth(mark.point) }))
+    .sort((a, b) => b.depth - a.depth)
+  const attackerMarks = manualMarks.filter(mark => mark.kind === 'attacker')
+  const ballMark = manualMarks.find(mark => mark.kind === 'ball')
+
+  // O segundo defensor mais próximo da linha de fundo é a referência.
+  const secondLastDefender = defenderMarks.length >= 2 ? defenderMarks[1] : null
+  const ballIsCloserToGoal = !!(ballMark && secondLastDefender &&
+    getDepth(ballMark.point) > secondLastDefender.depth)
+  const referenceMark = ballIsCloserToGoal ? ballMark : secondLastDefender
+
+  // Prolonga a linha paralela ao eixo lateral por toda a imagem.
+  const offsideLine = referenceMark && lateralLength > 0
+    ? getLineAcrossImage(referenceMark.point, lateralVector)
+    : null
+
+  const referenceDepth = referenceMark ? getDepth(referenceMark.point) : null
+  // Pequena tolerância para evitar classificar diferenças mínimas de clique como vantagem.
+  const POSITION_TOLERANCE = 1.5
+  const attackerComparisons = referenceDepth === null ? [] : attackerMarks.map((mark, index) => {
+    const signedDistance = getDepth(mark.point) - referenceDepth
+    const offsidePosition = signedDistance > POSITION_TOLERANCE
+    return {
+      ...mark,
+      number: index + 1,
+      offsidePosition,
+      signedDistance,
+    }
+  })
+  const hasOffsidePosition = attackerComparisons.some(item => item.offsidePosition)
+  const overallPositionLabel = attackerComparisons.length === 0
+    ? 'Sem atacantes para avaliar'
+    : hasOffsidePosition
+      ? 'Há atacante em posição de impedimento'
+      : 'Nenhum atacante em posição de impedimento'
+
+  function runManualAnalysis() {
+    if (defenderMarks.length < 2) {
+      setAnalysisMessage('Marque pelo menos dois adversários. Inclua o goleiro se ele for um dos dois adversários mais próximos da própria linha de fundo.')
       return
     }
-    if (!image || !image.naturalWidth || !image.naturalHeight) {
-      setDetectionMessage('A imagem ainda não está pronta para processamento.')
+    if (!ballMark) {
+      setAnalysisMessage('Marque a bola no instante do passe.')
       return
     }
-
-    setIsDetecting(true)
-    setDetectionMessage('Identificando o gramado e procurando marcações claras...')
-    setDetectedLines([])
-
-    window.requestAnimationFrame(() => {
-      let mask: ReturnType<OpenCvRuntime['matFromImageData']> | null = null
-      let edges: InstanceType<OpenCvRuntime['Mat']> | null = null
-      let lines: InstanceType<OpenCvRuntime['Mat']> | null = null
-
-      try {
-        const canvas = document.createElement('canvas')
-        const maxDimension = 1400
-        const scale = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight))
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
-
-        const context = canvas.getContext('2d')
-        if (!context) throw new Error('Não foi possível preparar a imagem para processamento.')
-        context.drawImage(image, 0, 0, canvas.width, canvas.height)
-
-        const imageData = context.getImageData(0, 0, canvas.width, canvas.height)
-        const { data, width, height } = imageData
-
-        // 1) Estima o início do gramado pela presença persistente de pixels verdes
-        // em cada linha horizontal. Isso exclui arquibancadas e placas acima do campo.
-        const greenRatioByRow = new Array<number>(height).fill(0)
-        for (let y = 0; y < height; y++) {
-          let greenPixels = 0
-          for (let x = 0; x < width; x += 2) {
-            const i = (y * width + x) * 4
-            const r = data[i], g = data[i + 1], b = data[i + 2]
-            if (g > 42 && g > r * 1.10 && g > b * 1.04 && (g - r) > 8) greenPixels++
-          }
-          greenRatioByRow[y] = greenPixels / Math.ceil(width / 2)
-        }
-
-        // Suaviza a proporção de verde em uma janela vertical para evitar
-        // que uma faixa isolada de publicidade seja confundida com gramado.
-        const smoothedGreenRatio = greenRatioByRow.map((_, row) => {
-          let total = 0
-          let count = 0
-          for (let offset = -4; offset <= 4; offset++) {
-            const sampleRow = row + offset
-            if (sampleRow >= 0 && sampleRow < height) {
-              total += greenRatioByRow[sampleRow]
-              count++
-            }
-          }
-          return total / Math.max(1, count)
-        })
-
-        let turfStartY = Math.floor(height * 0.28)
-        const requiredGreenRatio = 0.48
-        let foundTurfTransition = false
-        for (let y = Math.floor(height * 0.14); y < Math.floor(height * 0.68); y++) {
-          let consecutiveRows = 0
-          for (let k = 0; k < 18 && y + k < height; k++) {
-            if (smoothedGreenRatio[y + k] >= requiredGreenRatio) consecutiveRows++
-          }
-          if (consecutiveRows >= 16) {
-            turfStartY = Math.min(height - 1, y)
-            foundTurfTransition = true
-            break
-          }
-        }
-
-        // Integral image da máscara verde: permite verificar se cada pixel
-        // branco está cercado por gramado, reduzindo publicidade e uniformes.
-        const integralWidth = width + 1
-        const greenIntegral = new Uint32Array((width + 1) * (height + 1))
-        for (let y = 1; y <= height; y++) {
-          let rowSum = 0
-          for (let x = 1; x <= width; x++) {
-            const i = ((y - 1) * width + (x - 1)) * 4
-            const r = data[i], g = data[i + 1], b = data[i + 2]
-            const isGreen = g > 42 && g > r * 1.10 && g > b * 1.04 && (g - r) > 8
-            if (isGreen) rowSum++
-            greenIntegral[y * integralWidth + x] =
-              greenIntegral[(y - 1) * integralWidth + x] + rowSum
-          }
-        }
-
-        // 2) A máscara considera pixels quase brancos somente dentro da faixa
-        // de gramado e quando há uma quantidade mínima de verde ao redor.
-        const maskImage = new ImageData(width, height)
-        const maskData = maskImage.data
-        const neighborhoodRadius = 8
-        const minGreenNeighborhoodRatio = 0.22
-        for (let y = turfStartY; y < height; y++) {
-          for (let x = 0; x < width; x++) {
-            const i = (y * width + x) * 4
-            const r = data[i], g = data[i + 1], b = data[i + 2]
-            const max = Math.max(r, g, b)
-            const min = Math.min(r, g, b)
-            const brightNeutral = min >= 132 && (max - min) <= 72
-
-            const x1 = Math.max(0, x - neighborhoodRadius)
-            const y1 = Math.max(turfStartY, y - neighborhoodRadius)
-            const x2 = Math.min(width, x + neighborhoodRadius + 1)
-            const y2 = Math.min(height, y + neighborhoodRadius + 1)
-            const greenCount =
-              greenIntegral[y2 * integralWidth + x2] -
-              greenIntegral[y1 * integralWidth + x2] -
-              greenIntegral[y2 * integralWidth + x1] +
-              greenIntegral[y1 * integralWidth + x1]
-            const neighborhoodArea = Math.max(1, (x2 - x1) * (y2 - y1))
-            const surroundedByTurf = greenCount / neighborhoodArea >= minGreenNeighborhoodRatio
-
-            if (brightNeutral && surroundedByTurf) {
-              maskData[i] = 255
-              maskData[i + 1] = 255
-              maskData[i + 2] = 255
-              maskData[i + 3] = 255
-            } else {
-              maskData[i + 3] = 255
-            }
-          }
-        }
-
-        mask = cv.matFromImageData(maskImage)
-        edges = new cv.Mat()
-        lines = new cv.Mat()
-
-        cv.Canny(mask, edges, 55, 160)
-        cv.HoughLinesP(
-          edges,
-          lines,
-          1,
-          Math.PI / 180,
-          58,
-          Math.max(45, canvas.width * 0.045),
-          Math.max(12, Math.round(canvas.width * 0.012))
-        )
-
-        type PixelSegment = { x1: number; y1: number; x2: number; y2: number; length: number; angle: number; offset: number }
-        const rawSegments: PixelSegment[] = []
-        const values = lines.data32S
-        for (let i = 0; i + 3 < values.length; i += 4) {
-          const x1 = values[i]
-          const y1 = values[i + 1]
-          const x2 = values[i + 2]
-          const y2 = values[i + 3]
-          const dx = x2 - x1
-          const dy = y2 - y1
-          const length = Math.hypot(dx, dy)
-          if (length < Math.max(45, canvas.width * 0.045)) continue
-
-          // Ângulo e distância perpendicular permitem reconhecer fragmentos
-          // que pertencem à mesma marcação, mesmo quando Hough os separa.
-          let angle = Math.atan2(dy, dx)
-          // Orientação axial canônica: segmentos em sentidos opostos compartilham
-          // o mesmo ângulo e o mesmo lado normal para o cálculo do agrupamento.
-          if (angle >= Math.PI / 2) angle -= Math.PI
-          if (angle < -Math.PI / 2) angle += Math.PI
-          const nx = -Math.sin(angle)
-          const ny = Math.cos(angle)
-          const midpointX = (x1 + x2) / 2
-          const midpointY = (y1 + y2) / 2
-          rawSegments.push({
-            x1, y1, x2, y2, length, angle,
-            offset: nx * midpointX + ny * midpointY,
-          })
-        }
-
-        const angleTolerance = 7 * Math.PI / 180
-        const offsetTolerance = Math.max(8, canvas.width * 0.006)
-        const mergeGap = Math.max(24, canvas.width * 0.018)
-        const clusters: { angle: number; offset: number; segments: PixelSegment[] }[] = []
-
-        for (const segment of rawSegments.sort((a, b) => b.length - a.length)) {
-          let bestCluster: typeof clusters[number] | undefined
-          let bestScore = Number.POSITIVE_INFINITY
-
-          for (const cluster of clusters) {
-            const angleDifference = Math.abs(segment.angle - cluster.angle)
-            const offsetDifference = Math.abs(segment.offset - cluster.offset)
-            if (angleDifference <= angleTolerance && offsetDifference <= offsetTolerance) {
-              const score = angleDifference / angleTolerance + offsetDifference / offsetTolerance
-              if (score < bestScore) {
-                bestScore = score
-                bestCluster = cluster
-              }
-            }
-          }
-
-          if (bestCluster) {
-            bestCluster.segments.push(segment)
-            const weight = bestCluster.segments.length - 1
-            bestCluster.angle = (bestCluster.angle * weight + segment.angle) / (weight + 1)
-            bestCluster.offset = (bestCluster.offset * weight + segment.offset) / (weight + 1)
-          } else {
-            clusters.push({ angle: segment.angle, offset: segment.offset, segments: [segment] })
-          }
-        }
-
-        const consolidated: Omit<DetectedLine, 'fieldClass' | 'axisDifference' | 'whiteSupport' | 'turfSupport' | 'confidence' | 'accepted'>[] = []
-        for (const cluster of clusters) {
-          const angle = cluster.angle
-          const dx = Math.cos(angle)
-          const dy = Math.sin(angle)
-          const projected = cluster.segments.map(segment => {
-            const t1 = segment.x1 * dx + segment.y1 * dy
-            const t2 = segment.x2 * dx + segment.y2 * dy
-            return { start: Math.min(t1, t2), end: Math.max(t1, t2) }
-          }).sort((a, b) => a.start - b.start)
-
-          const merged: { start: number; end: number }[] = []
-          for (const interval of projected) {
-            const previous = merged[merged.length - 1]
-            if (previous && interval.start - previous.end <= mergeGap) {
-              previous.end = Math.max(previous.end, interval.end)
-            } else {
-              merged.push({ ...interval })
-            }
-          }
-
-          const nx = -dy
-          const ny = dx
-          for (const interval of merged) {
-            const length = interval.end - interval.start
-            if (length < Math.max(55, canvas.width * 0.055)) continue
-            const offset = cluster.offset
-            const x1 = dx * interval.start + nx * offset
-            const y1 = dy * interval.start + ny * offset
-            const x2 = dx * interval.end + nx * offset
-            const y2 = dy * interval.end + ny * offset
-            const segmentAngle = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI
-            const normalizedAngle = Math.abs(segmentAngle)
-            const orientation: DetectedLine['orientation'] =
-              normalizedAngle <= 20 || normalizedAngle >= 160
-                ? 'horizontal'
-                : normalizedAngle >= 70 && normalizedAngle <= 110
-                  ? 'vertical'
-                  : 'diagonal'
-
-            consolidated.push({
-              x1: (x1 / canvas.width) * VIEWBOX_SIZE,
-              y1: (y1 / canvas.height) * VIEWBOX_SIZE,
-              x2: (x2 / canvas.width) * VIEWBOX_SIZE,
-              y2: (y2 / canvas.height) * VIEWBOX_SIZE,
-              length,
-              orientation,
-            })
-          }
-        }
-
-        // 3) Classificação geométrica: compara a direção de cada linha candidata
-        // com as três referências ajustadas manualmente pelo usuário.
-        const axisReferences = [
-          verticalAxis ? {
-            fieldClass: 'longitudinal' as const,
-            angle: Math.atan2(verticalAxis.end.y - origin.y, verticalAxis.end.x - origin.x),
-          } : null,
-          sidelineAxis?.oppositeEnd ? {
-            fieldClass: 'lateral' as const,
-            angle: Math.atan2(sidelineAxis.end.y - sidelineAxis.oppositeEnd.y, sidelineAxis.end.x - sidelineAxis.oppositeEnd.x),
-          } : null,
-          goalLineAxis ? {
-            fieldClass: 'goal-line' as const,
-            angle: Math.atan2(goalLineAxis.end.y - origin.y, goalLineAxis.end.x - origin.x),
-          } : null,
-        ].filter((reference): reference is { fieldClass: 'longitudinal' | 'lateral' | 'goal-line'; angle: number } => reference !== null)
-
-        const axialAngleDifference = (a: number, b: number) => {
-          let difference = Math.abs(a - b) % Math.PI
-          if (difference > Math.PI / 2) difference = Math.PI - difference
-          return difference
-        }
-        const classificationTolerance = 22 * Math.PI / 180
-        const classifiedLines: DetectedLine[] = consolidated.map(line => {
-          const lineAngle = Math.atan2(line.y2 - line.y1, line.x2 - line.x1)
-          let bestClass: DetectedLine['fieldClass'] = 'unclassified'
-          let bestDifference = Number.POSITIVE_INFINITY
-          let secondBestDifference = Number.POSITIVE_INFINITY
-          for (const reference of axisReferences) {
-            const difference = axialAngleDifference(lineAngle, reference.angle)
-            if (difference < bestDifference) {
-              secondBestDifference = bestDifference
-              bestDifference = difference
-              bestClass = reference.fieldClass
-            } else if (difference < secondBestDifference) {
-              secondBestDifference = difference
-            }
-          }
-          const ambiguousReference = secondBestDifference - bestDifference < 4 * Math.PI / 180
-          if (bestDifference > classificationTolerance || ambiguousReference) bestClass = 'unclassified'
-
-          // 4) Validação espacial de cada linha candidata. Além do alinhamento,
-          // exige comprimento útil, pixels claros ao longo do traço e gramado
-          // dos dois lados da linha. Isso ajuda a rejeitar textos, placas e ruído.
-          const px1 = line.x1 / VIEWBOX_SIZE * width
-          const py1 = line.y1 / VIEWBOX_SIZE * height
-          const px2 = line.x2 / VIEWBOX_SIZE * width
-          const py2 = line.y2 / VIEWBOX_SIZE * height
-          const segmentLength = Math.hypot(px2 - px1, py2 - py1)
-          const sampleCount = Math.max(12, Math.ceil(segmentLength / 5))
-          let whiteHits = 0
-          let turfHits = 0
-          let validSamples = 0
-          const ux = (px2 - px1) / Math.max(1, segmentLength)
-          const uy = (py2 - py1) / Math.max(1, segmentLength)
-          const normalX = -uy
-          const normalY = ux
-
-          for (let sample = 1; sample < sampleCount; sample++) {
-            const t = sample / sampleCount
-            const sx = Math.round(px1 + (px2 - px1) * t)
-            const sy = Math.round(py1 + (py2 - py1) * t)
-            if (sx < 2 || sx >= width - 2 || sy < turfStartY || sy >= height - 2) continue
-            validSamples++
-
-            let hasWhite = false
-            for (let ox = -2; ox <= 2 && !hasWhite; ox++) {
-              for (let oy = -2; oy <= 2; oy++) {
-                const ix = sx + ox
-                const iy = sy + oy
-                const pixel = (iy * width + ix) * 4
-                const rr = data[pixel], gg = data[pixel + 1], bb = data[pixel + 2]
-                const maximum = Math.max(rr, gg, bb)
-                const minimum = Math.min(rr, gg, bb)
-                if (minimum >= 132 && maximum - minimum <= 78) { hasWhite = true; break }
-              }
-            }
-            if (hasWhite) whiteHits++
-
-            let greenSides = 0
-            for (const side of [-1, 1]) {
-              const gx = Math.round(sx + normalX * side * 9)
-              const gy = Math.round(sy + normalY * side * 9)
-              if (gx < 0 || gx >= width || gy < turfStartY || gy >= height) continue
-              const pixel = (gy * width + gx) * 4
-              const rr = data[pixel], gg = data[pixel + 1], bb = data[pixel + 2]
-              if (gg > 42 && gg > rr * 1.10 && gg > bb * 1.04 && (gg - rr) > 8) greenSides++
-            }
-            if (greenSides >= 1) turfHits++
-          }
-
-          const whiteSupport = validSamples ? whiteHits / validSamples : 0
-          const turfSupport = validSamples ? turfHits / validSamples : 0
-          const lengthSupport = Math.min(1, segmentLength / (width * 0.18))
-          const confidence = (whiteSupport * 0.45) + (turfSupport * 0.35) + (lengthSupport * 0.20)
-          const accepted =
-            bestClass !== 'unclassified' &&
-            segmentLength >= width * 0.085 &&
-            validSamples >= 8 &&
-            whiteSupport >= 0.42 &&
-            turfSupport >= 0.48 &&
-            confidence >= 0.56
-
-          return {
-            ...line,
-            fieldClass: bestClass,
-            axisDifference: bestDifference * 180 / Math.PI,
-            whiteSupport,
-            turfSupport,
-            confidence,
-            accepted,
-          }
-        })
-
-        const acceptedLines = classifiedLines.filter(line => line.accepted)
-        const classifiedCount = acceptedLines.length
-        setDetectedLines(acceptedLines)
-        setDetectionMessage(
-          classifiedLines.length
-            ? `${rawSegments.length} segmentos brutos foram agrupados em ${classifiedLines.length} linhas candidatas. ${classifiedCount} passaram pela validação espacial e geométrica; ${classifiedLines.length - classifiedCount} foram descartadas. Início estimado do gramado: ${(turfStartY / height * 100).toFixed(1)}%${foundTurfTransition ? '' : ' (estimativa padrão)'}. Revise visualmente as linhas mantidas.`
-            : 'O gramado foi localizado, mas não foram encontrados agrupamentos longos suficientes. Tente outra imagem ou ajuste o enquadramento.'
-        )
-      } catch (error) {
-        setDetectionMessage(error instanceof Error ? error.message : 'Falha ao processar a imagem.')
-      } finally {
-        mask?.delete()
-        edges?.delete()
-        lines?.delete()
-        setIsDetecting(false)
-      }
-    })
+    if (attackerMarks.length === 0) {
+      setAnalysisMessage('Marque pelo menos um atacante para comparar sua posição.')
+      return
+    }
+    setAnalysisReady(true)
+    setMarkingMode(false)
+    setAnalysisMessage('Cálculo concluído. Revise as marcações e a projeção antes de interpretar o lance.')
   }
 
   function resetCalibration() {
@@ -601,7 +321,7 @@ function App() {
       <main className="main">
         <header className="topbar">
           <div><span className="breadcrumb">Workspace /</span><strong> Nova análise</strong></div>
-          <div className="version">VERSÃO 0.6.1</div>
+          <div className="version">VERSÃO 0.7.3</div>
         </header>
 
         <section className="content">
@@ -618,37 +338,30 @@ function App() {
             <section className="analysis-panel">
               <div className="panel-header">
                 <div>
-                  <h2>{calibrationMode ? 'Calibração da perspectiva' : 'Visualização da jogada'}</h2>
-                  <span>{calibrationMode ? 'Posicione a referência no penúltimo defensor e ajuste os três eixos' : 'Imagem ou vídeo da partida'}</span>
+                  <h2>{calibrationMode ? 'Calibração da perspectiva' : markingMode ? 'Marcação dos jogadores e da bola' : 'Visualização da jogada'}</h2>
+                  <span>{calibrationMode ? 'Ajuste os eixos de referência visual' : markingMode ? 'Clique nos pontos relevantes dos jogadores e na bola' : 'Imagem ou vídeo da partida'}</span>
                 </div>
                 {file && <button className="clear-button" onClick={clearFile}>Remover arquivo</button>}
               </div>
 
-              <div className={`media-area ${file ? 'has-file' : ''} ${calibrationMode ? 'calibration-active' : ''}`}>
+              <div className={`media-area ${file ? 'has-file' : ''} ${(calibrationMode || markingMode || analysisReady) ? 'calibration-active' : ''}`}>
                 {preview && mediaType === 'image' && (
                   <div className="calibration-stage">
                     <img
                       ref={imageRef}
                       src={preview}
                       alt="Imagem da jogada selecionada"
-                      onLoad={() => { setImageReady(true); setDetectedLines([]); setDetectionMessage('Imagem pronta. Execute a detecção das linhas.'); }}
+                      onLoad={() => { setImageReady(true); setManualMarks([]); setAnalysisReady(false); setAnalysisMessage('Imagem pronta. Marque os jogadores e a bola.'); }}
                     />
-                    {detectedLines.length > 0 && imageReady && (
-                      <svg className="detection-overlay" viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`} preserveAspectRatio="none" aria-label="Segmentos detectados">
-                        {detectedLines.map((line, index) => (
-                          <line key={`detected-${index}`} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2}
-                            stroke={line.fieldClass === 'longitudinal' ? '#38d99a' : line.fieldClass === 'lateral' ? '#55a8ff' : line.fieldClass === 'goal-line' ? '#f4bd55' : '#ff4d6d'}
-                            strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinecap="round" />
-                        ))}
-                      </svg>
-                    )}
-                    {calibrationMode && imageReady && (
+                    {(calibrationMode || markingMode || analysisReady) && imageReady && (
                       <svg
                         ref={svgRef}
                         className="calibration-overlay"
                         viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
                         preserveAspectRatio="none"
                         onPointerMove={updatePoint}
+                        onClick={addManualMark}
+                        style={{ cursor: markingMode ? 'crosshair' : 'default' }}
                       >
 {axes.map(axis => {
                           const endpoints = [
@@ -694,12 +407,28 @@ function App() {
                             setActiveDrag({ kind: 'origin' })
                           }}
                         />
-                        <circle
-                          cx={origin.x} cy={origin.y} r="3"
-                          fill="#342700"
-                          pointerEvents="none"
-                        />
-
+                        <circle cx={origin.x} cy={origin.y} r="3" fill="#342700" pointerEvents="none" />
+                        {offsideLine && analysisReady && (
+                          <g pointerEvents="none">
+                            <line x1={offsideLine.start.x} y1={offsideLine.start.y}
+                              x2={offsideLine.end.x} y2={offsideLine.end.y}
+                              stroke="#07111f" strokeWidth="9" opacity=".8"
+                              vectorEffect="non-scaling-stroke" />
+                            <line x1={offsideLine.start.x} y1={offsideLine.start.y}
+                              x2={offsideLine.end.x} y2={offsideLine.end.y}
+                              stroke="#ff496c" strokeWidth="4" strokeDasharray="12 5"
+                              vectorEffect="non-scaling-stroke" />
+                          </g>
+                        )}
+                        {manualMarks.map((mark, index) => (
+                          <g key={mark.id} pointerEvents="none">
+                            <circle cx={mark.point.x} cy={mark.point.y} r={mark.kind === 'ball' ? 8 : 10}
+                              fill={mark.kind === 'defender' ? '#55a8ff' : mark.kind === 'attacker' ? '#ff8a4c' : '#f4bd55'}
+                              stroke="#fff" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+                            <text x={mark.point.x + 12} y={mark.point.y - 10} fill="#fff" fontSize="18"
+                              stroke="#0b1120" strokeWidth="3" paintOrder="stroke">{mark.kind === 'ball' ? 'B' : `${mark.kind === 'defender' ? 'D' : 'A'}${index + 1}`}</text>
+                          </g>
+                        ))}
                       </svg>
                     )}
                   </div>
@@ -732,7 +461,7 @@ function App() {
                 <span>{file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : 'Aguardando arquivo'}</span>
               </div>
 
-              {calibrationMode && mediaType === 'image' && (
+              {(calibrationMode || markingMode || manualMarks.length > 0) && mediaType === 'image' && (
                 <div className="calibration-footer">
                   <div className="calibration-legend">
                     <span><i style={{ backgroundColor: '#ffd43b' }} />Penúltimo defensor</span>
@@ -776,7 +505,7 @@ function App() {
 
               <div className="calibration-controls">
                 <span className="section-label">REFERÊNCIA DA ANÁLISE</span>
-                <p>O ponto central identifica a posição de referência do penúltimo defensor. Os eixos ajudam a orientar visualmente a perspectiva e a projeção da linha. Nesta versão, o ajuste ainda é manual; a detecção automática das marcações do campo será implementada na próxima etapa.</p>
+                <p>O ponto central identifica a posição de referência do penúltimo defensor. Os eixos ajudam a orientar visualmente a perspectiva e a projeção da linha. Nesta versão, o ajuste ainda é manual; a análise desta versão utilizará marcações manuais dos jogadores e da bola.</p>
                 <button
                   className="primary-button full-button"
                   disabled={mediaType !== 'image' || !imageReady}
@@ -838,8 +567,8 @@ function App() {
                 </div>
 
                 <div className="geometry-field-status">
-                  <strong>DETECÇÃO AUTOMÁTICA · EM DESENVOLVIMENTO</strong>
-                  <span>A primeira detecção de segmentos claros está disponível. A classificação das linhas do campo e a estimativa de perspectiva ainda serão desenvolvidas.</span>
+                  <strong>ANÁLISE MANUAL · v0.7.0</strong>
+                  <span>A etapa atual utiliza pontos marcados manualmente. A projeção é uma aproximação 2D orientada pelo eixo da linha de fundo.</span>
                 </div>
 
                 <p className="geometry-disclaimer">
@@ -850,49 +579,65 @@ function App() {
               </div>
 
 
-              <div className="detection-card">
+              <div className="manual-analysis-card">
                 <div className="detection-card-heading">
-                  <span className="section-label">VISÃO COMPUTACIONAL · v0.6.1</span>
-                  <span className={`opencv-status ${openCvReady ? 'ready' : 'loading'}`}>
-                    <i /> {openCvReady ? 'OPENCV PRONTO' : 'CARREGANDO OPENCV'}
-                  </span>
+                  <span className="section-label">MARCAÇÃO MANUAL · v0.7.3</span>
+                  <span className="opencv-status ready"><i /> MODO MANUAL</span>
                 </div>
-                <strong>Validação espacial e geométrica das linhas</strong>
-                <p>Compara direção, comprimento, presença de tinta clara e gramado ao redor. Somente linhas que passam pelos filtros espacial e geométrico são exibidas; ainda exigem revisão visual.</p>
-                <button className="primary-button full-button" disabled={!imageReady || mediaType !== 'image' || !openCvReady || isDetecting}
-                  onClick={detectFieldLines}>
-                  {isDetecting ? 'Analisando imagem...' : 'Detectar linhas do campo'}
-                </button>
-                <button className="secondary-button full-button" disabled={detectedLines.length === 0}
-                  onClick={() => { setDetectedLines([]); setDetectionMessage('Detecção removida.'); }}>
-                  Limpar detecção
-                </button>
-                <div className="detection-feedback">{detectionMessage}</div>
-                {detectedLines.length > 0 && (
-                  <>
-                    <div className="detection-count">{detectedLines.length} linhas aprovadas após validação espacial e geométrica</div>
-                    <div className="detection-legend">
-                      <span><i style={{ background: '#38d99a' }} /> Longitudinais: {detectedLines.filter(line => line.fieldClass === 'longitudinal').length}</span>
-                      <span><i style={{ background: '#55a8ff' }} /> Laterais: {detectedLines.filter(line => line.fieldClass === 'lateral').length}</span>
-                      <span><i style={{ background: '#f4bd55' }} /> Linha de fundo: {detectedLines.filter(line => line.fieldClass === 'goal-line').length}</span>
-                      <span><i style={{ background: '#ff4d6d' }} /> Não classificadas: {detectedLines.filter(line => line.fieldClass === 'unclassified').length}</span>
+                <strong>Identifique jogadores e bola</strong>
+                <p>Selecione o tipo de marcação e clique no ponto relevante de cada jogador. Marque a parte do corpo mais próxima da linha de gol que pode jogar a bola; não use automaticamente os pés.</p>
+                <div className="mark-tools">
+                  <button className={`secondary-button ${activeMarkKind === 'defender' ? 'mark-selected' : ''}`} disabled={!imageReady}
+                    onClick={() => { setActiveMarkKind('defender'); setMarkingMode(true); setCalibrationMode(false); }}>+ Adversário</button>
+                  <button className={`secondary-button ${activeMarkKind === 'attacker' ? 'mark-selected' : ''}`} disabled={!imageReady}
+                    onClick={() => { setActiveMarkKind('attacker'); setMarkingMode(true); setCalibrationMode(false); }}>+ Atacante</button>
+                  <button className={`secondary-button ${activeMarkKind === 'ball' ? 'mark-selected' : ''}`} disabled={!imageReady}
+                    onClick={() => { setActiveMarkKind('ball'); setMarkingMode(true); setCalibrationMode(false); }}>+ Bola</button>
+                </div>
+                <div className="detection-feedback">
+                  Adversários: {defenderMarks.length} · Atacantes: {attackerMarks.length} · Bola: {ballMark ? 'marcada' : 'não marcada'}
+                  {markingMode ? ` · Clique na imagem para marcar ${activeMarkKind === 'defender' ? 'adversário' : activeMarkKind === 'attacker' ? 'atacante' : 'bola'}.` : ''}
+                </div>
+                <div className="mark-actions">
+                  <button className="secondary-button" disabled={manualMarks.length === 0} onClick={undoLastMark}>Desfazer última</button>
+                  <button className="secondary-button" disabled={manualMarks.length === 0} onClick={() => { setManualMarks([]); setAnalysisReady(false); setAnalysisMessage('Marcações removidas.'); }}>Limpar marcações</button>
+                </div>
+                <button className="primary-button full-button" disabled={!imageReady} onClick={runManualAnalysis}>Calcular linha de impedimento</button>
+                <div className="detection-feedback">{analysisMessage}</div>
+                {analysisReady && referenceMark && (
+                  <div className="manual-result">
+                    <strong>Resultado geométrico</strong>
+                    <p>Referência utilizada: {referenceMark.kind === 'ball' ? 'bola' : 'penúltimo adversário'}.</p>
+                    <div className={`position-summary ${hasOffsidePosition ? 'position-summary-offside' : 'position-summary-onside'}`}>
+                      <span>POSIÇÃO DOS ATACANTES</span>
+                      <strong>{overallPositionLabel}</strong>
                     </div>
-                  </>
+                    {attackerComparisons.map(item => (
+                      <div className={`attacker-verdict ${item.offsidePosition ? 'attacker-verdict-offside' : 'attacker-verdict-onside'}`} key={item.id}>
+                        <div>
+                          <span>ATACANTE {item.number}</span>
+                          <strong>{item.offsidePosition ? 'IMPEDIDO' : 'NÃO IMPEDIDO'}</strong>
+                        </div>
+                        <small>
+                          {item.offsidePosition
+                            ? 'Mais próximo da linha de fundo do que a referência.'
+                            : 'Na linha ou atrás da referência.'}
+                          {' '}Diferença: {Math.abs(item.signedDistance).toFixed(1)} unidades da imagem.
+                        </small>
+                      </div>
+                    ))}
+                    <small className="law-caveat">
+                      Este resultado indica apenas a posição no momento do passe. Estar em posição de impedimento não é, por si só, uma infração: ainda é necessário avaliar se o jogador participou ativamente da jogada. A análise também depende da precisão das marcações e da perspectiva.
+                    </small>
+                  </div>
                 )}
-                {!openCvReady && <p className="detection-footnote">É necessária conexão com a internet na primeira carga para baixar o OpenCV.js.</p>}
+                <p className="detection-footnote">A linha é prolongada pela imagem paralelamente ao eixo lateral azul. A comparação usa a direção perpendicular a esse eixo, orientada pelo eixo laranja. As distâncias são unidades da imagem, não metros; a perspectiva ainda exige validação.</p>
               </div>
 
-              <div className="info-card">
-                <span className="info-icon">◎</span>
-                <div>
-                  <strong>Próxima etapa · análise automática</strong>
-                  <p>Classificar as marcações detectadas, estimar a perspectiva, localizar os jogadores e a bola e projetar a linha de impedimento a partir do penúltimo adversário. O sistema deverá apresentar o resultado e permitir revisão das detecções.</p>
-                </div>
-              </div>
               <div className="coming-soon">
                 <span>PRÓXIMAS ETAPAS</span>
-                <strong>Detecção das linhas e projeção automática</strong>
-                <p>Sem marcação manual de quatro pontos. A análise será construída a partir das linhas visíveis do campo e da posição dos jogadores e da bola.</p>
+                <strong>Detecção automática das linhas e dos jogadores</strong>
+                <p>Fase futura: estimar a perspectiva pelas linhas visíveis do campo e localizar automaticamente jogadores e bola, sem exigir quatro pontos manuais.</p>
               </div>
             </aside>
           </div>

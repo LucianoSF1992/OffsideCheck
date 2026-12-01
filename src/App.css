@@ -244,20 +244,142 @@
 
 /* OffsideCheck v0.4.2 — preparação para detecção automática */
 
-/* OffsideCheck v0.5.0 — detecção inicial de segmentos com OpenCV.js */
-.calibration-stage { isolation: isolate; }
-.detection-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 2; }
-.calibration-overlay { z-index: 3; }
-.detection-card { margin: 0 18px 18px; padding: 15px; border: 1px solid #34415a; border-radius: 8px; background: #121f31; }
+
+/* OffsideCheck v0.7.0 — marcação manual e análise */
+.manual-analysis-card {
+  margin: 0 18px 18px;
+  padding: 15px;
+  border: 1px solid #34415a;
+  border-radius: 8px;
+  background: #121f31;
+}
+.manual-analysis-card > strong {
+  display: block;
+  color: #e5eaf3;
+  font-size: 11px;
+  margin-top: 8px;
+}
+.manual-analysis-card > p {
+  color: #8998ad;
+  font-size: 9px;
+  line-height: 1.6;
+  margin: 9px 0 12px;
+}
+.mark-tools, .mark-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 12px;
+}
+.mark-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mark-tools button, .mark-actions button { min-width: 0; padding: 9px 6px; }
+.mark-selected {
+  border-color: #37c78c;
+  color: #65dba7;
+  background: #18382f;
+}
+.manual-result {
+  margin-top: 12px;
+  padding: 11px;
+  border: 1px solid #315344;
+  border-radius: 7px;
+  background: #132b25;
+}
+.manual-result strong { color: #65dba7; font-size: 10px; }
+.manual-result p { color: #dce5f2; font-size: 9px; line-height: 1.5; margin: 7px 0; }
+.manual-result small { display: block; color: #a9b8c9; font-size: 8px; line-height: 1.55; margin-top: 9px; }
+
 .detection-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-.detection-card > strong { display: block; color: #e5eaf3; font-size: 11px; }
-.detection-card > p { color: #8998ad; font-size: 9px; line-height: 1.55; margin: 9px 0 12px; }
-.opencv-status { display: inline-flex; align-items: center; gap: 6px; font-size: 8px; font-weight: 700; letter-spacing: .6px; }
-.opencv-status i { width: 6px; height: 6px; border-radius: 50%; background: #e8b967; }
-.opencv-status.ready { color: #63d5a0; }
-.opencv-status.ready i { background: #35cf8e; box-shadow: 0 0 7px rgba(53,207,142,.55); }
-.opencv-status.loading { color: #e8b967; }
-.detection-card .full-button { margin-top: 8px; }
-.detection-feedback { margin-top: 11px; padding: 10px; border: 1px solid #2d4056; border-radius: 6px; background: #172438; color: #aab7ca; font-size: 9px; line-height: 1.5; }
-.detection-count { margin-top: 8px; color: #ff8ca1; font-size: 9px; }
-.detection-footnote { color: #e8b967 !important; }
+.opencv-status { display: inline-flex; align-items: center; gap: 6px; color: #63d5a0; font-size: 8px; font-weight: 700; letter-spacing: .6px; }
+.opencv-status i { width: 6px; height: 6px; border-radius: 50%; background: #35cf8e; box-shadow: 0 0 7px rgba(53,207,142,.55); }
+
+
+/* OffsideCheck v0.7.2 — leitura da linha projetada e resultado */
+.manual-result {
+  border-color: #6a3548;
+  background: linear-gradient(145deg, #251b2b, #132333);
+}
+.manual-result strong {
+  color: #ff8da3;
+}
+.manual-result p {
+  font-size: 10px;
+  line-height: 1.6;
+}
+.detection-feedback {
+  overflow-wrap: anywhere;
+}
+
+
+/* OffsideCheck v0.7.3 — veredito explícito da posição de cada atacante */
+.position-summary {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #40516a;
+  border-radius: 8px;
+  background: #172337;
+}
+.position-summary > span,
+.attacker-verdict > div > span {
+  display: block;
+  color: #9aabc1;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .8px;
+}
+.position-summary > strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.position-summary-offside {
+  border-color: #8c4053;
+  background: #2a1b29;
+}
+.position-summary-offside > strong { color: #ff829b; }
+.position-summary-onside {
+  border-color: #286b50;
+  background: #142c28;
+}
+.position-summary-onside > strong { color: #65dba7; }
+.attacker-verdict {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 7px;
+  border: 1px solid #40516a;
+}
+.attacker-verdict > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.attacker-verdict > div > strong {
+  font-size: 11px;
+  letter-spacing: .4px;
+}
+.attacker-verdict > small {
+  display: block;
+  margin-top: 7px;
+  color: #c0cada;
+  font-size: 9px;
+  line-height: 1.55;
+}
+.attacker-verdict-offside {
+  border-color: #874052;
+  background: #281b29;
+}
+.attacker-verdict-offside > div > strong { color: #ff829b; }
+.attacker-verdict-onside {
+  border-color: #286b50;
+  background: #142c28;
+}
+.attacker-verdict-onside > div > strong { color: #65dba7; }
+.law-caveat {
+  display: block;
+  margin-top: 11px;
+  color: #a9b8c9;
+  font-size: 8px;
+  line-height: 1.6;
+}
