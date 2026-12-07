@@ -82,6 +82,39 @@ function getLineAcrossImage(point: Point, direction: Point) {
   return { start: bestPair[0], end: bestPair[1] }
 }
 
+// Intersecta a linha de impedimento com cada uma das duas linhas laterais.
+// Cada limite lateral passa por uma extremidade do eixo azul e segue a
+// direção do eixo laranja (largura do campo).
+function getLineIntersection(pointA: Point, directionA: Point, pointB: Point, directionB: Point) {
+  const cross = directionA.x * directionB.y - directionA.y * directionB.x
+  if (Math.abs(cross) < 1e-6) return null
+
+  const delta = { x: pointB.x - pointA.x, y: pointB.y - pointA.y }
+  const t = (delta.x * directionB.y - delta.y * directionB.x) / cross
+  return {
+    x: pointA.x + t * directionA.x,
+    y: pointA.y + t * directionA.y,
+  }
+}
+
+function getOffsideSegmentBetweenBoundaries(
+  reference: Point,
+  lineDirection: Point,
+  boundaryA: Point,
+  boundaryB: Point,
+  boundaryDirection: Point,
+) {
+  const start = getLineIntersection(reference, lineDirection, boundaryA, boundaryDirection)
+  const end = getLineIntersection(reference, lineDirection, boundaryB, boundaryDirection)
+  if (!start || !end) return null
+
+  const inside = (point: Point) =>
+    point.x >= 0 && point.x <= VIEWBOX_SIZE && point.y >= 0 && point.y <= VIEWBOX_SIZE
+  if (!inside(start) || !inside(end)) return null
+  return { start, end }
+}
+
+
 
 function App() {
   const [file, setFile] = useState<File | null>(null)
@@ -249,30 +282,24 @@ function App() {
     getDepth(ballMark.point) > secondLastDefender.depth)
   const referenceMark = ballIsCloserToGoal ? ballMark : secondLastDefender
 
-  // Prolonga a linha paralela ao eixo lateral por toda a imagem.
-  const offsideLine = referenceMark && lateralLength > 0
-    ? getLineAcrossImage(referenceMark.point, lateralVector)
+  // Projeta a linha de impedimento somente entre as duas linhas laterais.
+  // As extremidades do eixo azul indicam onde cada linha lateral cruza o
+  // eixo de profundidade; o eixo laranja fornece a direção dessas linhas.
+  const offsideLine = referenceMark && lateralLength > 0 && lateralStart && lateralEnd
+    ? getOffsideSegmentBetweenBoundaries(
+        referenceMark.point,
+        lateralVector,
+        lateralStart,
+        lateralEnd,
+        goalVector,
+      )
     : null
 
   const referenceDepth = referenceMark ? getDepth(referenceMark.point) : null
-  // Pequena tolerância para evitar classificar diferenças mínimas de clique como vantagem.
-  const POSITION_TOLERANCE = 1.5
-  const attackerComparisons = referenceDepth === null ? [] : attackerMarks.map((mark, index) => {
+  const attackerComparisons = referenceDepth === null ? [] : attackerMarks.map(mark => {
     const signedDistance = getDepth(mark.point) - referenceDepth
-    const offsidePosition = signedDistance > POSITION_TOLERANCE
-    return {
-      ...mark,
-      number: index + 1,
-      offsidePosition,
-      signedDistance,
-    }
+    return { ...mark, ahead: signedDistance > 0, signedDistance }
   })
-  const hasOffsidePosition = attackerComparisons.some(item => item.offsidePosition)
-  const overallPositionLabel = attackerComparisons.length === 0
-    ? 'Sem atacantes para avaliar'
-    : hasOffsidePosition
-      ? 'Há atacante em posição de impedimento'
-      : 'Nenhum atacante em posição de impedimento'
 
   function runManualAnalysis() {
     if (defenderMarks.length < 2) {
@@ -321,7 +348,7 @@ function App() {
       <main className="main">
         <header className="topbar">
           <div><span className="breadcrumb">Workspace /</span><strong> Nova análise</strong></div>
-          <div className="version">VERSÃO 0.7.3</div>
+          <div className="version">VERSÃO 0.7.2</div>
         </header>
 
         <section className="content">
@@ -581,7 +608,7 @@ function App() {
 
               <div className="manual-analysis-card">
                 <div className="detection-card-heading">
-                  <span className="section-label">MARCAÇÃO MANUAL · v0.7.3</span>
+                  <span className="section-label">MARCAÇÃO MANUAL · v0.7.2</span>
                   <span className="opencv-status ready"><i /> MODO MANUAL</span>
                 </div>
                 <strong>Identifique jogadores e bola</strong>
@@ -608,27 +635,13 @@ function App() {
                   <div className="manual-result">
                     <strong>Resultado geométrico</strong>
                     <p>Referência utilizada: {referenceMark.kind === 'ball' ? 'bola' : 'penúltimo adversário'}.</p>
-                    <div className={`position-summary ${hasOffsidePosition ? 'position-summary-offside' : 'position-summary-onside'}`}>
-                      <span>POSIÇÃO DOS ATACANTES</span>
-                      <strong>{overallPositionLabel}</strong>
-                    </div>
-                    {attackerComparisons.map(item => (
-                      <div className={`attacker-verdict ${item.offsidePosition ? 'attacker-verdict-offside' : 'attacker-verdict-onside'}`} key={item.id}>
-                        <div>
-                          <span>ATACANTE {item.number}</span>
-                          <strong>{item.offsidePosition ? 'IMPEDIDO' : 'NÃO IMPEDIDO'}</strong>
-                        </div>
-                        <small>
-                          {item.offsidePosition
-                            ? 'Mais próximo da linha de fundo do que a referência.'
-                            : 'Na linha ou atrás da referência.'}
-                          {' '}Diferença: {Math.abs(item.signedDistance).toFixed(1)} unidades da imagem.
-                        </small>
-                      </div>
+                    {attackerComparisons.map((item, index) => (
+                      <p key={item.id}>
+                        Atacante {index + 1}: {item.ahead ? 'à frente da linha' : 'na linha ou atrás dela'}
+                        {' '}({Math.abs(item.signedDistance).toFixed(1)} unidades da imagem).
+                      </p>
                     ))}
-                    <small className="law-caveat">
-                      Este resultado indica apenas a posição no momento do passe. Estar em posição de impedimento não é, por si só, uma infração: ainda é necessário avaliar se o jogador participou ativamente da jogada. A análise também depende da precisão das marcações e da perspectiva.
-                    </small>
+                    <small>Estar em posição de impedimento não é, por si só, uma infração. É necessário avaliar a participação ativa no jogo.</small>
                   </div>
                 )}
                 <p className="detection-footnote">A linha é prolongada pela imagem paralelamente ao eixo lateral azul. A comparação usa a direção perpendicular a esse eixo, orientada pelo eixo laranja. As distâncias são unidades da imagem, não metros; a perspectiva ainda exige validação.</p>
