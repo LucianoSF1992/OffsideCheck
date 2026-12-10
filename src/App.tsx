@@ -40,49 +40,6 @@ function formatAngle(value: number) {
   return `${value.toFixed(1)}°`
 }
 
-// Retorna os dois pontos em que uma reta infinita cruza os limites da imagem.
-function getLineAcrossImage(point: Point, direction: Point) {
-  const candidates: Point[] = []
-  const epsilon = 1e-6
-
-  if (Math.abs(direction.x) > epsilon) {
-    for (const x of [0, VIEWBOX_SIZE]) {
-      const t = (x - point.x) / direction.x
-      const y = point.y + t * direction.y
-      if (y >= 0 && y <= VIEWBOX_SIZE) candidates.push({ x, y })
-    }
-  }
-
-  if (Math.abs(direction.y) > epsilon) {
-    for (const y of [0, VIEWBOX_SIZE]) {
-      const t = (y - point.y) / direction.y
-      const x = point.x + t * direction.x
-      if (x >= 0 && x <= VIEWBOX_SIZE) candidates.push({ x, y })
-    }
-  }
-
-  const unique = candidates.filter((candidate, index) =>
-    candidates.findIndex(other =>
-      Math.hypot(other.x - candidate.x, other.y - candidate.y) < 0.01
-    ) === index
-  )
-
-  if (unique.length < 2) return null
-  let bestPair: [Point, Point] = [unique[0], unique[1]]
-  let bestDistance = 0
-  for (let i = 0; i < unique.length; i += 1) {
-    for (let j = i + 1; j < unique.length; j += 1) {
-      const distance = Math.hypot(unique[i].x - unique[j].x, unique[i].y - unique[j].y)
-      if (distance > bestDistance) {
-        bestDistance = distance
-        bestPair = [unique[i], unique[j]]
-      }
-    }
-  }
-  return { start: bestPair[0], end: bestPair[1] }
-}
-
-
 function App() {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState('')
@@ -249,9 +206,22 @@ function App() {
     getDepth(ballMark.point) > secondLastDefender.depth)
   const referenceMark = ballIsCloserToGoal ? ballMark : secondLastDefender
 
-  // Prolonga a linha paralela ao eixo lateral por toda a imagem.
-  const offsideLine = referenceMark && lateralLength > 0
-    ? getLineAcrossImage(referenceMark.point, lateralVector)
+  // Desenha a linha paralela ao eixo azul, limitada ao mesmo trecho entre
+  // as duas extremidades usadas para marcar a linha lateral.
+  const lateralUnit = lateralLength > 0
+    ? { x: lateralVector.x / lateralLength, y: lateralVector.y / lateralLength }
+    : null
+  const offsideLine = referenceMark && lateralUnit && lateralStart && lateralEnd
+    ? {
+        start: {
+          x: referenceMark.point.x + ((lateralStart.x - referenceMark.point.x) * lateralUnit.x + (lateralStart.y - referenceMark.point.y) * lateralUnit.y) * lateralUnit.x,
+          y: referenceMark.point.y + ((lateralStart.x - referenceMark.point.x) * lateralUnit.x + (lateralStart.y - referenceMark.point.y) * lateralUnit.y) * lateralUnit.y,
+        },
+        end: {
+          x: referenceMark.point.x + ((lateralEnd.x - referenceMark.point.x) * lateralUnit.x + (lateralEnd.y - referenceMark.point.y) * lateralUnit.y) * lateralUnit.x,
+          y: referenceMark.point.y + ((lateralEnd.x - referenceMark.point.x) * lateralUnit.x + (lateralEnd.y - referenceMark.point.y) * lateralUnit.y) * lateralUnit.y,
+        },
+      }
     : null
 
   const referenceDepth = referenceMark ? getDepth(referenceMark.point) : null
@@ -321,7 +291,7 @@ function App() {
       <main className="main">
         <header className="topbar">
           <div><span className="breadcrumb">Workspace /</span><strong> Nova análise</strong></div>
-          <div className="version">VERSÃO 0.7.4</div>
+          <div className="version">VERSÃO 0.7.5</div>
         </header>
 
         <section className="content">
@@ -510,7 +480,7 @@ function App() {
                       <div className={`attacker-verdict ${item.offsidePosition ? 'attacker-verdict-offside' : 'attacker-verdict-onside'}`} key={item.id}>
                         <div>
                           <span>ATACANTE {item.number}</span>
-                          <strong>{item.offsidePosition ? 'IMPEDIDO' : 'NÃO IMPEDIDO'}</strong>
+                          {attackerComparisons.length > 1 && <strong>{item.offsidePosition ? 'IMPEDIDO' : 'NÃO IMPEDIDO'}</strong>}
                         </div>
                         <small>
                           {item.offsidePosition
@@ -640,7 +610,7 @@ function App() {
 
               <div className="manual-analysis-card">
                 <div className="detection-card-heading">
-                  <span className="section-label">MARCAÇÃO MANUAL · v0.7.4</span>
+                  <span className="section-label">MARCAÇÃO MANUAL · v0.7.5</span>
                   <span className="opencv-status ready"><i /> MODO MANUAL</span>
                 </div>
                 <strong>Identifique jogadores e bola</strong>
