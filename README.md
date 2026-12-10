@@ -1,7 +1,7 @@
 # OffsideCheck
 
-**Plataforma de apoio à análise de impedimento no futebol.**  
-**A football offside analysis support platform.**
+**Plataforma de apoio à análise visual de impedimento no futebol.**  
+**A visual support platform for football (soccer) offside analysis.**
 
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -13,33 +13,36 @@
 
 ### Sobre o projeto
 
-O **OffsideCheck** é um projeto pessoal em desenvolvimento que tem como objetivo criar uma ferramenta visual para auxiliar na análise de possíveis situações de impedimento no futebol.
+O **OffsideCheck** é um projeto pessoal em desenvolvimento que oferece ferramentas visuais para auxiliar na análise de possíveis situações de impedimento no futebol.
 
-A proposta é permitir que o usuário carregue uma imagem ou um vídeo de uma jogada, calibre manualmente a perspectiva do campo e, em etapas futuras, marque os jogadores e a posição da bola para projetar uma linha de referência e apoiar a análise do lance.
+A aplicação permite carregar uma imagem ou vídeo de uma jogada, ajustar manualmente referências geométricas da perspectiva do campo, marcar jogadores e bola e projetar uma linha de referência para apoiar a avaliação da posição dos atacantes.
 
-A calibração manual será o fluxo principal da aplicação. Futuramente, será oferecida também uma opção de calibração automática, na qual o sistema tentará identificar as linhas do campo e sugerir os ajustes, permitindo que o usuário revise o resultado e faça correções manuais quando necessário.
+A análise é baseada em marcações manuais. O resultado é uma estimativa visual e depende da qualidade da imagem, da calibração e da precisão dos pontos selecionados pelo usuário.
 
-O sistema será uma ferramenta de apoio visual e educacional. Ele não substitui a interpretação da arbitragem nem constitui uma decisão oficial.
+O OffsideCheck é uma ferramenta de apoio visual e educacional. Não substitui a interpretação da arbitragem nem constitui uma decisão oficial.
 
-### Status atual
+### Status atual — v0.7.5
 
-O projeto está em desenvolvimento, com a interface principal e os recursos iniciais de calibração manual implementados.
+**Funcionalidades implementadas**
 
-**Implementado**
-- [x] Estrutura do frontend com React, TypeScript e Vite.
-- [x] Configuração do Vite e ESLint.
-- [x] Interface principal de análise.
+- [x] Interface desenvolvida com React, TypeScript e Vite.
 - [x] Carregamento e visualização de imagens e vídeos.
-- [x] Calibração manual da perspectiva por meio de três eixos auxiliares.
-- [x] Ponto de origem compartilhado e pontos de ajuste independentes para os eixos.
-- [x] Opção para redefinir a calibração.
+- [x] Calibração manual da perspectiva do campo com eixos auxiliares.
+- [x] Ponto de referência compartilhado e pontos de ajuste dos eixos.
+- [x] Opção para redefinir as linhas de calibração.
+- [x] Marcação manual de jogadores e da bola.
+- [x] Cálculo e projeção visual da linha de impedimento a partir das referências e marcações realizadas.
+- [x] Limitação da linha projetada ao trecho definido pelas linhas laterais do campo.
+- [x] Exibição do resultado geral e do veredito individual dos atacantes.
+- [x] Instruções de utilização e resultado apresentados abaixo da imagem.
+- [x] Interface com ajustes responsivos para telas menores.
 
 **Em desenvolvimento / planejado**
-- [ ] Implementar a base matemática e o sistema de coordenadas da perspectiva.
-- [ ] Calcular e projetar a linha de impedimento com base na perspectiva calibrada.
-- [ ] Permitir a marcação manual de atacantes, defensores e bola.
-- [ ] Criar uma opção de calibração automática assistida por visão computacional.
-- [ ] Adicionar recursos de análise, validação e usabilidade.
+
+- [ ] Aprimorar a precisão geométrica e os mecanismos de validação da análise.
+- [ ] Adicionar testes automatizados.
+- [ ] Aprimorar a experiência de uso em dispositivos móveis, especialmente a interação por toque.
+- [ ] Avaliar uma opção de detecção automática assistida por visão computacional, mantendo a possibilidade de revisão e correção manual.
 
 ### Tecnologias
 
@@ -49,12 +52,12 @@ O projeto está em desenvolvimento, com a interface principal e os recursos inic
 | TypeScript | Tipagem estática e organização do código |
 | Vite | Ambiente de desenvolvimento e build |
 | ESLint | Análise estática e padronização do código |
-| SVG / CSS | Exibição e interação com os eixos e pontos de calibração |
-| OpenCV.js | Tecnologia em avaliação para futura detecção automática |
+| SVG / CSS | Desenho e interação com eixos, pontos e linhas de análise |
 
 ### Como executar localmente
 
 **Pré-requisitos**
+
 - Node.js (versão 22 ou compatível)
 - npm
 
@@ -74,6 +77,16 @@ npm run dev
 
 O Vite exibirá no terminal o endereço local para abrir a aplicação no navegador (normalmente `http://localhost:5173`).
 
+**Acesso por outro dispositivo na mesma rede**
+
+Para testar a aplicação em um celular conectado à mesma rede Wi-Fi do computador, inicie o servidor expondo-o na rede local:
+
+```bash
+npm run dev -- --host 0.0.0.0
+```
+
+Depois, acesse pelo navegador do celular o endereço informado ou o IP local do computador seguido da porta `5173` (por exemplo, `http://192.168.0.100:5173`). O IP é apenas ilustrativo. Talvez seja necessário liberar a porta no firewall.
+
 **Build de produção**
 
 ```bash
@@ -86,34 +99,36 @@ npm run build
 npm run lint
 ```
 
-### Abordagem de análise
+### Fluxo de análise
 
-A calibração da perspectiva será inicialmente manual e continuará sendo a forma principal de configuração. O usuário posicionará o ponto de origem e ajustará os três eixos auxiliares para estabelecer referências geométricas da perspectiva do campo.
+1. **Carregar a jogada:** selecione a imagem ou o vídeo que deseja analisar.
+2. **Ajustar as referências:** abra a calibração e posicione os pontos e eixos auxiliares de acordo com a perspectiva do campo.
+3. **Marcar jogadores e bola:** identifique manualmente os jogadores relevantes e a posição da bola no instante do passe.
+4. **Calcular a linha:** utilize a ferramenta de análise para projetar a linha de referência e consultar o resultado apresentado abaixo da imagem.
 
-Em uma etapa futura, a aplicação poderá oferecer uma opção de calibração automática assistida por visão computacional. Essa funcionalidade será complementar: o usuário poderá conferir o resultado sugerido pelo sistema e realizar ajustes manuais quando necessário.
+A linha projetada é limitada ao trecho entre as referências das linhas laterais. A calibração e as marcações são manuais; portanto, o resultado depende da perspectiva da câmera e da precisão dos pontos escolhidos.
 
-As três linhas auxiliares servem como referências geométricas; elas **não representam, por si só, a linha de impedimento**.
+### Interpretação do resultado e Regra 11
 
-A linha de impedimento deverá ser calculada em uma etapa posterior, a partir das posições identificadas dos jogadores e da bola e da geometria calibrada da imagem.
+O resultado apresentado pelo sistema indica uma estimativa da **posição** do atacante em relação à linha de referência no momento analisado. Estar em posição de impedimento, por si só, não constitui uma infração: também é necessário avaliar a participação ativa do jogador na jogada e as condições previstas na Regra 11 das Leis do Jogo.
 
-### Regra 11 — Impedimento
+O OffsideCheck não determina se houve uma infração oficial, não substitui a avaliação humana e não realiza uma decisão de arbitragem. A análise deve ser interpretada como apoio visual.
 
-O desenvolvimento considera a Regra 11 das Leis do Jogo da IFAB. Estar em posição de impedimento, por si só, não constitui uma infração: também é necessário avaliar a participação ativa do jogador na jogada e as condições previstas na regra.
-
-Por isso, o OffsideCheck será apresentado como ferramenta de apoio à análise, sem alegar substituir a avaliação humana ou os procedimentos oficiais de arbitragem.
-
-Referência: [IFAB — Laws of the Game](https://www.theifab.com/laws/latest/offside/).
+Referência: [IFAB — Laws of the Game: Law 11 — Offside](https://www.theifab.com/laws/latest/offside/).
 
 ### Roadmap
 
 1. [x] Estrutura inicial e interface principal.
 2. [x] Carregamento e visualização de imagens e vídeos.
-3. [x] Implementação da calibração manual com três eixos auxiliares.
-4. [ ] **v0.4.0 —** Implementar a base matemática da perspectiva e o sistema de coordenadas a partir dos pontos de calibração.
-5. [ ] **v0.5.0 —** Criar ferramentas para marcação manual de jogadores e bola.
-6. [ ] **v0.6.0 —** Calcular e projetar a linha de impedimento com base nas marcações e na geometria calibrada.
-7. [ ] **v0.7.0 —** Adicionar uma opção de calibração automática assistida por visão computacional, mantendo a calibração manual como alternativa e permitindo revisar os resultados.
-8. [ ] Adicionar testes, documentação e melhorias de usabilidade.
+3. [x] Calibração manual da perspectiva com eixos auxiliares.
+4. [x] Marcação manual de jogadores e bola.
+5. [x] Cálculo e projeção visual da linha de impedimento.
+6. [x] Exibição do resultado geral e dos vereditos individuais.
+7. [x] Instruções de uso e resultado abaixo da imagem.
+8. [x] Primeiros ajustes responsivos para telas menores.
+9. [ ] Aprimorar a precisão, validações e experiência mobile.
+10. [ ] Investigar detecção automática assistida por visão computacional.
+11. [ ] Ampliar a cobertura de testes e a documentação técnica.
 
 ### Autor
 
@@ -128,33 +143,36 @@ Referência: [IFAB — Laws of the Game](https://www.theifab.com/laws/latest/off
 
 ### About the project
 
-**OffsideCheck** is a personal project under development. Its goal is to provide a visual tool that supports the analysis of potential offside situations in football (soccer).
+**OffsideCheck** is a personal project under development that provides visual tools to support the analysis of potential offside situations in football (soccer).
 
-The proposed workflow allows users to upload an image or video of a play, manually calibrate the pitch perspective and, in future stages, mark players and the ball to project a reference line and support the analysis.
+The application allows users to upload an image or video of a play, manually adjust geometric references for the pitch perspective, mark players and the ball, and project a reference line to support the assessment of attackers' positions.
 
-Manual calibration will remain the application's primary workflow. In a future version, users will also be able to choose an automatic calibration option, in which the system will attempt to detect pitch lines and suggest calibration adjustments. Users will be able to review and manually correct the suggested result.
+The analysis is based on manual markings. Its result is a visual estimate and depends on image quality, calibration and the accuracy of the points selected by the user.
 
-The application is intended as a visual and educational support tool. It does not replace referees' judgment or provide an official decision.
+OffsideCheck is a visual and educational support tool. It does not replace referees' judgment or provide an official decision.
 
-### Current status
+### Current status — v0.7.5
 
-The project is under development. The main interface and initial manual-calibration features have been implemented.
+**Implemented features**
 
-**Implemented**
-- [x] React, TypeScript and Vite frontend.
-- [x] Vite and ESLint configuration.
-- [x] Main analysis interface.
+- [x] User interface built with React, TypeScript and Vite.
 - [x] Image and video upload and preview.
-- [x] Manual perspective calibration using three auxiliary axes.
-- [x] Shared origin point and independently adjustable axis points.
+- [x] Manual pitch-perspective calibration using auxiliary axes.
+- [x] Shared reference point and adjustable axis points.
 - [x] Calibration reset option.
+- [x] Manual marking of players and the ball.
+- [x] Visual calculation and projection of the offside reference line based on calibration and user markings.
+- [x] Restriction of the projected line to the segment defined by the pitch sidelines.
+- [x] Overall result and individual verdicts for attackers.
+- [x] Usage instructions and analysis result displayed below the image.
+- [x] Responsive layout adjustments for smaller screens.
 
-**In development / planned**
-- [ ] Implement the perspective mathematics and coordinate system.
-- [ ] Calculate and project the offside line using the calibrated perspective.
-- [ ] Add manual marking of attackers, defenders and the ball.
-- [ ] Add an optional computer-vision-assisted automatic calibration feature.
-- [ ] Add analysis, validation and usability features.
+**In progress / planned**
+
+- [ ] Improve geometric accuracy and analysis validation.
+- [ ] Add automated tests.
+- [ ] Improve the mobile experience, especially touch interactions.
+- [ ] Evaluate optional computer-vision-assisted automatic detection while retaining manual review and correction.
 
 ### Tech stack
 
@@ -164,12 +182,12 @@ The project is under development. The main interface and initial manual-calibrat
 | TypeScript | Static typing and code organization |
 | Vite | Development environment and build tooling |
 | ESLint | Static analysis and code consistency |
-| SVG / CSS | Display and interaction with calibration axes and points |
-| OpenCV.js | Technology being evaluated for future automatic detection |
+| SVG / CSS | Drawing and interaction with axes, points and analysis lines |
 
 ### Run locally
 
 **Requirements**
+
 - Node.js (version 22 or compatible)
 - npm
 
@@ -189,6 +207,16 @@ npm run dev
 
 Vite will print the local URL in the terminal (usually `http://localhost:5173`).
 
+**Access from another device on the same network**
+
+To test the application on a phone connected to the same Wi-Fi network as your computer, start the development server with network access enabled:
+
+```bash
+npm run dev -- --host 0.0.0.0
+```
+
+Then open the address shown in the terminal, or the computer's local IP followed by port `5173` (for example, `http://192.168.0.100:5173`). The IP is illustrative. You may need to allow the port through your firewall.
+
 **Production build**
 
 ```bash
@@ -201,34 +229,36 @@ npm run build
 npm run lint
 ```
 
-### Analysis approach
+### Analysis workflow
 
-Perspective calibration will initially be manual and will remain the primary setup method. Users will position the shared origin point and adjust the three auxiliary axes to establish geometric references for the pitch perspective.
+1. **Load the play:** select the image or video to analyze.
+2. **Adjust the references:** open the calibration controls and position the points and auxiliary axes according to the pitch perspective.
+3. **Mark players and the ball:** manually identify the relevant players and the ball position at the moment the pass is made.
+4. **Calculate the line:** use the analysis tool to project the reference line and review the result displayed below the image.
 
-In a future stage, the application may offer an optional computer-vision-assisted automatic calibration feature. This feature will complement manual calibration: users will be able to review the system's suggested result and make manual adjustments when needed.
+The projected line is restricted to the segment between the pitch-sideline references. Calibration and markings are manual, so the result depends on camera perspective and the accuracy of the selected points.
 
-The three auxiliary lines act as geometric references; they are **not, by themselves, the offside line**.
+### Understanding the result and Law 11
 
-The offside line is planned to be calculated in a later stage using the identified player and ball positions together with the calibrated image geometry.
+The result displayed by the application is an estimate of the attacker's **position** relative to the reference line at the analyzed moment. Being in an offside position is not, by itself, an offence. Active involvement in play and the conditions defined in Law 11 must also be assessed.
 
-### Law 11 — Offside
+OffsideCheck does not determine whether an official offence occurred, replace human judgment or make refereeing decisions. Its output should be interpreted as visual support only.
 
-The project takes IFAB Law 11 into account. Being in an offside position is not, by itself, an offence. Active involvement in play and the conditions defined by the law must also be considered.
-
-For this reason, OffsideCheck is intended to support analysis and learning, not to replace human judgment or official refereeing procedures.
-
-Reference: [IFAB — Laws of the Game](https://www.theifab.com/laws/latest/offside/).
+Reference: [IFAB — Laws of the Game: Law 11 — Offside](https://www.theifab.com/laws/latest/offside/).
 
 ### Roadmap
 
 1. [x] Initial frontend structure and main interface.
 2. [x] Image and video upload and preview.
-3. [x] Manual calibration using three auxiliary axes.
-4. [ ] **v0.4.0 —** Implement perspective mathematics and a coordinate system based on the calibration points.
-5. [ ] **v0.5.0 —** Add tools for manually marking players and the ball.
-6. [ ] **v0.6.0 —** Calculate and project the offside line using the markings and calibrated geometry.
-7. [ ] **v0.7.0 —** Add an optional computer-vision-assisted automatic calibration feature, keeping manual calibration available and allowing users to review the result.
-8. [ ] Add tests, documentation and usability improvements.
+3. [x] Manual perspective calibration using auxiliary axes.
+4. [x] Manual marking of players and the ball.
+5. [x] Visual calculation and projection of the offside line.
+6. [x] Overall result and individual verdicts.
+7. [x] Usage instructions and result below the image.
+8. [x] Initial responsive adjustments for smaller screens.
+9. [ ] Improve accuracy, validation and mobile usability.
+10. [ ] Explore computer-vision-assisted automatic detection.
+11. [ ] Expand test coverage and technical documentation.
 
 ### Author
 
