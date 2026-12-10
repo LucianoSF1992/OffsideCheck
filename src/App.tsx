@@ -238,12 +238,6 @@ function App() {
     }
   })
   const hasOffsidePosition = attackerComparisons.some(item => item.offsidePosition)
-  const overallPositionLabel = attackerComparisons.length === 0
-    ? 'Sem atacantes para avaliar'
-    : hasOffsidePosition
-      ? 'Há atacante em posição de impedimento'
-      : 'Nenhum atacante em posição de impedimento'
-
   function runManualAnalysis() {
     if (defenderMarks.length < 2) {
       setAnalysisMessage('Marque pelo menos dois adversários. Inclua o goleiro se ele for um dos dois adversários mais próximos da própria linha de fundo.')
